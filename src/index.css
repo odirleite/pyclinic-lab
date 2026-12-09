@@ -1,31 +1,62 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
 
-@layer base {
-  html,
-  body {
-    background-color: #0b1120;
-    color: #f1f5f9;
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  }
-
-  /* Custom thin scrollbars for workbench dark mode */
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: #0b1120;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: #1e293b;
-    border-radius: 4px;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background: #334155;
-  }
+/* python.org-inspired design tokens */
+@theme {
+  --color-pyblue: #3776ab;
+  --color-pydarkblue: #14497a;
+  --color-pynavy: #0b2e4f;
+  --color-pyyellow: #ffd43b;
+  --color-pylight: #f2f6fb;
+  --color-pyedge: #d3e0ee;
+  --color-pyink: #253443;
+  --font-sans: "Source Sans 3", "Source Sans Pro", "Helvetica Neue", Helvetica, Arial, ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
+
+html {
+  color-scheme: light;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: #eef3f8;
+  /* subtle python.org-style dotted backdrop */
+  background-image: radial-gradient(#d7e5f2 1px, transparent 1px);
+  background-size: 22px 22px;
+  color: #253443;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+* { scrollbar-width: thin; scrollbar-color: #7fa8c9 transparent; }
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-thumb { background: #8fb4d4; border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: #3776ab; }
+
+textarea, input, select { outline: none; }
+textarea:focus-visible, input:focus-visible, select:focus-visible, button:focus-visible {
+  outline: 3px solid #ffd43b;
+  outline-offset: 1px;
+}
+
+pre, code, textarea.font-mono {
+  font-family: var(--font-mono);
+}
+
+@keyframes pulse-dot { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.pulse-dot { animation: pulse-dot 1.2s ease-in-out infinite; }
+
+@keyframes float-snake {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-7px) rotate(2deg); }
+}
+.float-snake { animation: float-snake 4s ease-in-out infinite; }
+
+/* python.org-like link */
+.py-link { color: #3776ab; text-decoration: none; }
+.py-link:hover { color: #1b4f72; text-decoration: underline; }

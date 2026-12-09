@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0b2e4f"/>
+  <!-- blue snake (python.org top) -->
+  <path d="M24 8h10a8 8 0 0 1 8 8v10a8 8 0 0 1-8 8h-6a6 6 0 0 0-6 6v4a8 8 0 0 1-8-8V22a14 14 0 0 1 14-14z" fill="#3776ab"/>
+  <circle cx="28" cy="18" r="2.4" fill="#fff"/>
+  <!-- yellow snake (python.org bottom) -->
+  <path d="M40 56H30a8 8 0 0 1-8-8V38a8 8 0 0 1 8-8h6a6 6 0 0 0 6-6v-4a8 8 0 0 1 8 8v14a14 14 0 0 1-10 14z" fill="#ffd43b"/>
+  <circle cx="36" cy="46" r="2.4" fill="#0b2e4f"/>
+</svg>

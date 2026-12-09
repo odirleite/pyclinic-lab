@@ -1,531 +1,239 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Activity,
-  AlertCircle,
-  CheckCircle2,
-  Download,
-  Plus,
-  Wrench,
-} from 'lucide-react';
-import type {
-  AssetCriticality,
-  AssetStatus,
-  CmmsAsset,
-  CmmsWorkOrder,
-  WorkOrderType,
-} from '../types';
+import { useMemo, useState } from "react";
+import type { CmmsAsset, CmmsAssetStatus, CmmsOrder, CmmsOsType, PersistedState } from "../types";
 
-interface CmmsSimulatorProps {
+interface Props {
   assets: CmmsAsset[];
-  orders: CmmsWorkOrder[];
-  onAddAsset: (asset: Omit<CmmsAsset, 'id'>) => void;
-  onUpdateAssetStatus: (assetId: string, status: AssetStatus) => void;
-  onAddOrder: (order: Omit<CmmsWorkOrder, 'id' | 'code' | 'createdAt'>) => void;
-  onCloseOrder: (orderId: string, downtimeHours: number, repairHours: number) => void;
+  orders: CmmsOrder[];
+  onChange: (patch: Partial<PersistedState>) => void;
 }
 
-export const CmmsSimulator: React.FC<CmmsSimulatorProps> = ({
-  assets,
-  orders,
-  onAddAsset,
-  onUpdateAssetStatus,
-  onAddOrder,
-  onCloseOrder,
-}) => {
-  // Asset form state
-  const [tag, setTag] = useState('');
-  const [name, setName] = useState('');
-  const [sector, setSector] = useState('UTI Adulto');
-  const [riskClass, setRiskClass] = useState<CmmsAsset['riskClass']>('Classe III');
-  const [criticality, setCriticality] = useState<AssetCriticality>('Alta (Suporte à Vida)');
-  const [hoursTotal, setHoursTotal] = useState('720');
+function kpisFor(assets: CmmsAsset[], orders: CmmsOrder[]) {
+  const closedCorrective = orders.filter((o) => o.tipo === "corretiva" && o.status === "fechada");
+  const horasOp = assets.reduce((a, x) => a + (Number(x.horasOperacao) || 0), 0);
+  const mtbf = closedCorrective.length ? horasOp / closedCorrective.length : null;
+  const mttr = closedCorrective.length
+    ? closedCorrective.reduce((a, o) => a + (Number(o.horasReparo) || 0), 0) / closedCorrective.length
+    : null;
+  const disponibilidade = mtbf !== null && mttr !== null && mtbf + mttr > 0 ? (mtbf / (mtbf + mttr)) * 100 : null;
+  return { closedCorrective, horasOp, mtbf, mttr, disponibilidade };
+}
 
-  // Work order form state
-  const [selectedAssetId, setSelectedAssetId] = useState(assets[0]?.id ?? '');
-  const [orderType, setOrderType] = useState<WorkOrderType>('Corretiva');
-  const [priority, setPriority] = useState<CmmsWorkOrder['priority']>('Alta');
-  const [description, setDescription] = useState('');
+function fmt(v: number | null, suffix = "") {
+  return v === null ? "—" : `${v.toFixed(1)}${suffix}`;
+}
 
-  // Close OS modal-inline state
-  const [closingId, setClosingId] = useState<string | null>(null);
-  const [closeDowntime, setCloseDowntime] = useState('4.0');
-  const [closeRepair, setCloseRepair] = useState('2.5');
+function downloadCsv(filename: string, rows: (string | number)[][]) {
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(";")).join("\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
-  const kpis = useMemo(() => {
-    const totalOperatingHours = assets.reduce((acc, a) => acc + a.operatingHoursTotal, 0);
-    const correctiveOrders = orders.filter((o) => o.type === 'Corretiva');
-    const failureCount = correctiveOrders.length;
-    const totalRepairHours = correctiveOrders.reduce((acc, o) => acc + o.repairHours, 0);
-    const openOrdersCount = orders.filter((o) => o.status !== 'Concluída').length;
+const inputCls = "w-full rounded-lg border border-[#D3E0EE] bg-[#F7FAFD] px-3 py-2 text-sm text-slate-800";
+const labelCls = "mb-1 block text-[11px] font-bold tracking-wider text-slate-400";
 
-    const mtbf = failureCount > 0 ? totalOperatingHours / failureCount : totalOperatingHours;
-    const mttr = failureCount > 0 ? totalRepairHours / failureCount : 0;
-    const availability = mtbf + mttr > 0 ? (mtbf / (mtbf + mttr)) * 100 : 100;
+export default function CmmsSimulator({ assets, orders, onChange }: Props) {
+  const [assetForm, setAssetForm] = useState({ tag: "", nome: "", setor: "UTI", classeRisco: "II" as CmmsAsset["classeRisco"], status: "operante" as CmmsAssetStatus, horasOperacao: 720 });
+  const [osForm, setOsForm] = useState({ assetId: "", tipo: "corretiva" as CmmsOsType, titulo: "", horasParada: 4, horasReparo: 2 });
+  const [msg, setMsg] = useState("");
 
-    // Breakdown by sector
-    const sectorMap: Record<
-      string,
-      { assets: number; hours: number; failures: number; repairHours: number }
-    > = {};
-    for (const a of assets) {
-      if (!sectorMap[a.sector]) {
-        sectorMap[a.sector] = { assets: 0, hours: 0, failures: 0, repairHours: 0 };
-      }
-      sectorMap[a.sector].assets += 1;
-      sectorMap[a.sector].hours += a.operatingHoursTotal;
+  const k = useMemo(() => kpisFor(assets, orders), [assets, orders]);
+  const openOrders = orders.filter((o) => o.status === "aberta").length;
+  const closedPreventive = orders.filter((o) => o.tipo === "preventiva" && o.status === "fechada").length;
+
+  // Per-sector open corrective count (same grouping idea as M7)
+  const bySector = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const o of orders) {
+      if (o.status !== "aberta") continue;
+      const a = assets.find((x) => x.id === o.assetId);
+      const s = a?.setor ?? "Sem ativo";
+      map[s] = (map[s] ?? 0) + 1;
     }
-    for (const o of correctiveOrders) {
-      const asset = assets.find((a) => a.id === o.assetId);
-      const sec = asset?.sector || 'Não definido';
-      if (!sectorMap[sec]) {
-        sectorMap[sec] = { assets: 0, hours: 0, failures: 0, repairHours: 0 };
-      }
-      sectorMap[sec].failures += 1;
-      sectorMap[sec].repairHours += o.repairHours;
-    }
-
-    const sectorRows = Object.entries(sectorMap).map(([sec, data]) => {
-      const secMtbf = data.failures > 0 ? data.hours / data.failures : data.hours;
-      const secMttr = data.failures > 0 ? data.repairHours / data.failures : 0;
-      const secAvail = secMtbf + secMttr > 0 ? (secMtbf / (secMtbf + secMttr)) * 100 : 100;
-      return {
-        sector: sec,
-        assets: data.assets,
-        failures: data.failures,
-        mtbf: secMtbf,
-        mttr: secMttr,
-        availability: secAvail,
-      };
-    });
-
-    return {
-      totalAssets: assets.length,
-      openOrdersCount,
-      failureCount,
-      mtbf,
-      mttr,
-      availability,
-      sectorRows,
-    };
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
   }, [assets, orders]);
 
-  const handleCreateAsset = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTag = tag.trim().toUpperCase();
-    const cleanName = name.trim();
-    if (!cleanTag || !cleanName) return;
-    onAddAsset({
-      tag: cleanTag,
-      name: cleanName,
-      sector: sector.trim() || 'UTI Adulto',
-      riskClass,
-      criticality,
-      status: 'Operacional',
-      operatingHoursTotal: Math.max(1, Number(hoursTotal) || 720),
-      lastCalibrationDate: new Date().toISOString().slice(0, 10),
-    });
-    setTag('');
-    setName('');
+  const addAsset = () => {
+    if (!assetForm.tag.trim() || !assetForm.nome.trim()) { setMsg("Preencha tag e nome do ativo."); return; }
+    const asset: CmmsAsset = { id: `a${Date.now()}`, ...assetForm, tag: assetForm.tag.trim(), nome: assetForm.nome.trim(), horasOperacao: Number(assetForm.horasOperacao) || 0 };
+    onChange({ assets: [...assets, asset] });
+    setMsg(`Ativo ${asset.tag} cadastrado.`);
+    setAssetForm({ tag: "", nome: "", setor: "UTI", classeRisco: "II", status: "operante", horasOperacao: 720 });
   };
 
-  const handleCreateOrder = (e: React.FormEvent) => {
-    e.preventDefault();
-    const targetAssetId = selectedAssetId || assets[0]?.id;
-    if (!targetAssetId || !description.trim()) return;
-    onAddOrder({
-      assetId: targetAssetId,
-      type: orderType,
-      priority,
-      status: 'Aberta',
-      description: description.trim(),
-      downtimeHours: 0,
-      repairHours: 0,
-    });
-    if (orderType === 'Corretiva') {
-      onUpdateAssetStatus(targetAssetId, 'Em Manutenção');
-    }
-    setDescription('');
+  const addOrder = () => {
+    const assetId = osForm.assetId || assets[0]?.id;
+    if (!assetId || !osForm.titulo.trim()) { setMsg("Escolha o ativo e dê um título à OS."); return; }
+    const order: CmmsOrder = {
+      id: `o${Date.now()}`, assetId, tipo: osForm.tipo, status: "aberta", titulo: osForm.titulo.trim(),
+      horasParada: Number(osForm.horasParada) || 0, horasReparo: Number(osForm.horasReparo) || 0,
+    };
+    onChange({ orders: [...orders, order] });
+    setMsg(`OS "${order.titulo}" aberta. Feche quando terminar para ela entrar no MTTR/MTBF.`);
+    setOsForm({ ...osForm, titulo: "", horasParada: 4, horasReparo: 2 });
   };
 
-  const handleConfirmClose = (order: CmmsWorkOrder) => {
-    const dt = Math.max(0, Number(closeDowntime) || 0);
-    const rp = Math.max(0, Number(closeRepair) || 0);
-    onCloseOrder(order.id, dt, rp);
-    onUpdateAssetStatus(order.assetId, 'Operacional');
-    setClosingId(null);
+  const closeOrder = (id: string) => {
+    onChange({ orders: orders.map((o) => (o.id === id ? { ...o, status: "fechada" as const } : o)) });
+    setMsg("OS fechada: KPIs recalculados em tempo real.");
+  };
+  const removeOrder = (id: string) => onChange({ orders: orders.filter((o) => o.id !== id) });
+  const removeAsset = (id: string) => {
+    onChange({ assets: assets.filter((a) => a.id !== id), orders: orders.filter((o) => o.assetId !== id) });
+    setMsg("Ativo removido (e suas OS).");
   };
 
-  const handleExportCsv = () => {
-    const header = [
-      'Codigo_OS',
-      'Tag_Ativo',
-      'Equipamento',
-      'Setor',
-      'Tipo_OS',
-      'Prioridade',
-      'Status_OS',
-      'Downtime_h',
-      'Reparo_h',
-      'Criada_em',
-    ].join(';');
+  const exportAssetsCsv = () =>
+    downloadCsv("ativos-cmms.csv", [
+      ["tag", "nome", "setor", "classe_risco", "status", "horas_operacao"],
+      ...assets.map((a) => [a.tag, a.nome, a.setor, a.classeRisco, a.status, a.horasOperacao]),
+    ]);
+  const exportOrdersCsv = () =>
+    downloadCsv("ordens-servico-cmms.csv", [
+      ["id", "tag_equipamento", "tipo", "status", "titulo", "horas_parada", "horas_reparo"],
+      ...orders.map((o) => [o.id, assets.find((a) => a.id === o.assetId)?.tag ?? "?", o.tipo, o.status, o.titulo, o.horasParada, o.horasReparo]),
+      [],
+      ["KPI", "valor"],
+      ["MTBF_h", k.mtbf === null ? "" : k.mtbf.toFixed(2)],
+      ["MTTR_h", k.mttr === null ? "" : k.mttr.toFixed(2)],
+      ["Disponibilidade_%", k.disponibilidade === null ? "" : k.disponibilidade.toFixed(2)],
+    ]);
 
-    const lines = orders.map((o) => {
-      const asset = assets.find((a) => a.id === o.assetId);
-      return [
-        o.code,
-        asset?.tag ?? '-',
-        (asset?.name ?? '-').replace(/;/g, ','),
-        asset?.sector ?? '-',
-        o.type,
-        o.priority,
-        o.status,
-        o.downtimeHours.toFixed(2),
-        o.repairHours.toFixed(2),
-        o.createdAt,
-      ].join(';');
-    });
-
-    const csvContent = '\uFEFF' + [header, ...lines].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `pyclinic-cmms-relatorio-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const kpiCard = (label: string, value: string, hint: string, color: string) => (
+    <div className="rounded-xl border border-[#D3E0EE] bg-white shadow-[0_1px_4px_rgba(11,46,79,0.08)] p-4">
+      <p className="text-[11px] font-bold tracking-wider text-slate-400">{label}</p>
+      <p className="mt-1 text-2xl font-black" style={{ color }}>{value}</p>
+      <p className="mt-1 text-[11px] leading-4 text-slate-500">{hint}</p>
+    </div>
+  );
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 py-6 space-y-6">
-      {/* Header & CSV Export */}
-      <div className="rounded-xl border border-[#1E293B] bg-[#111827] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-[#F1F5F9] flex items-center gap-2">
-            <Wrench className="w-5 h-5 text-[#06B6D4]" />
-            Simulador CMMS Hospitalar (Tempo Real)
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Cadastre ativos clínicos, abra e conclua Ordens de Serviço e acompanhe MTBF, MTTR e Disponibilidade Inerente em tempo real.
-          </p>
-        </div>
-        <button
-          onClick={handleExportCsv}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-400 text-[#0B1120] text-xs font-bold transition-colors"
-        >
-          <Download className="w-4 h-4" />
-          <span>Exportar Relatório CSV</span>
-        </button>
+    <div className="mx-auto max-w-[1400px] px-4 py-6">
+      <h2 className="text-2xl font-black text-[#14497A]">🏥🐍 Simulador Final CMMS 📊</h2>
+      <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-400">
+        Cadastre ativos, abra/feche OS corretivas e preventivas e veja MTBF, MTTR e Disponibilidade recalcularem na hora.
+        Preventivas <b className="text-slate-700">não</b> contam no MTBF. Fórmula: MTBF = Σ horas de operação ÷ falhas corretivas fechadas ·
+        MTTR = média do tempo de reparo das corretivas fechadas · Disponibilidade = MTBF ÷ (MTBF+MTTR). Tudo salvo no navegador.
+      </p>
+      {msg && <p className="mt-3 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm text-[#14497A]" role="status">{msg}</p>}
+
+      <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {kpiCard("MTBF", fmt(k.mtbf, " h"), `${k.horasOp.toFixed(0)} h operadas ÷ ${k.closedCorrective.length} falha(s) corretiva(s) fechada(s)`, "#3776AB")}
+        {kpiCard("MTTR", fmt(k.mttr, " h"), "Média de reparo das corretivas fechadas", "#10B981")}
+        {kpiCard("DISPONIBILIDADE", fmt(k.disponibilidade, "%"), "MTBF ÷ (MTBF+MTTR)", "#D97706")}
+        {kpiCard("OS ABERTAS", String(openOrders), bySector.length ? `Pior setor: ${bySector[0][0]} (${bySector[0][1]})` : "Nenhuma OS aberta", "#F87171")}
+        {kpiCard("PREVENTIVAS FECHADAS", String(closedPreventive), `${assets.length} ativo(s) · ${orders.length} OS no total`, "#A78BFA")}
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="rounded-xl border border-[#1E293B] bg-[#111827] p-4">
-          <div className="text-[11px] text-slate-400 uppercase tracking-wider">Ativos na Frota</div>
-          <div className="text-2xl font-mono font-bold text-[#F1F5F9] mt-1">{kpis.totalAssets}</div>
-        </div>
-        <div className="rounded-xl border border-[#1E293B] bg-[#111827] p-4">
-          <div className="text-[11px] text-slate-400 uppercase tracking-wider">OS Abertas / Bancada</div>
-          <div className="text-2xl font-mono font-bold text-[#F59E0B] mt-1">
-            {kpis.openOrdersCount}
+      <div className="mt-5 grid gap-4 xl:grid-cols-2">
+        <section className="rounded-xl border border-[#D3E0EE] bg-white shadow-[0_1px_4px_rgba(11,46,79,0.08)] p-4" aria-label="Cadastrar ativo">
+          <h3 className="font-bold">➕ Novo ativo</h3>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div><label className={labelCls} htmlFor="cm-tag">TAG</label><input id="cm-tag" className={inputCls} value={assetForm.tag} onChange={(e) => setAssetForm({ ...assetForm, tag: e.target.value })} placeholder="EQ-007" /></div>
+            <div><label className={labelCls} htmlFor="cm-setor">SETOR</label>
+              <select id="cm-setor" className={inputCls} value={assetForm.setor} onChange={(e) => setAssetForm({ ...assetForm, setor: e.target.value })}>
+                {["UTI", "Emergencia", "Centro Cirurgico", "CME", "Enfermaria"].map((s) => <option key={s}>{s}</option>)}
+              </select></div>
+            <div className="col-span-2"><label className={labelCls} htmlFor="cm-nome">NOME DO EQUIPAMENTO</label><input id="cm-nome" className={inputCls} value={assetForm.nome} onChange={(e) => setAssetForm({ ...assetForm, nome: e.target.value })} placeholder="Ex.: Monitor multiparametrico" /></div>
+            <div><label className={labelCls} htmlFor="cm-classe">CLASSE DE RISCO (ANVISA)</label>
+              <select id="cm-classe" className={inputCls} value={assetForm.classeRisco} onChange={(e) => setAssetForm({ ...assetForm, classeRisco: e.target.value as CmmsAsset["classeRisco"] })}>
+                <option>I</option><option>II</option><option>III</option></select></div>
+            <div><label className={labelCls} htmlFor="cm-status">STATUS</label>
+              <select id="cm-status" className={inputCls} value={assetForm.status} onChange={(e) => setAssetForm({ ...assetForm, status: e.target.value as CmmsAssetStatus })}>
+                <option value="operante">operante</option><option value="em_manutencao">em manutencao</option><option value="parado">parado</option><option value="calibrando">calibrando</option></select></div>
+            <div><label className={labelCls} htmlFor="cm-horas">HORAS DE OPERAÇÃO (período)</label><input id="cm-horas" type="number" min={0} className={inputCls} value={assetForm.horasOperacao} onChange={(e) => setAssetForm({ ...assetForm, horasOperacao: Number(e.target.value) })} /></div>
           </div>
-        </div>
-        <div className="rounded-xl border border-[#1E293B] bg-[#111827] p-4">
-          <div className="text-[11px] text-slate-400 uppercase tracking-wider">MTBF Global</div>
-          <div className="text-2xl font-mono font-bold text-[#06B6D4] mt-1">
-            {kpis.mtbf.toFixed(1)} h
+          <button onClick={addAsset} className="mt-3 rounded-lg bg-[#3776AB] px-4 py-2 text-sm font-bold text-white">Cadastrar ativo</button>
+        </section>
+
+        <section className="rounded-xl border border-[#D3E0EE] bg-white shadow-[0_1px_4px_rgba(11,46,79,0.08)] p-4" aria-label="Registrar ordem de serviço">
+          <h3 className="font-bold">🧾 Nova ordem de serviço</h3>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div><label className={labelCls} htmlFor="os-asset">ATIVO</label>
+              <select id="os-asset" className={inputCls} value={osForm.assetId} onChange={(e) => setOsForm({ ...osForm, assetId: e.target.value })}>
+                <option value="">(primeiro da lista)</option>
+                {assets.map((a) => <option key={a.id} value={a.id}>{a.tag} · {a.nome}</option>)}
+              </select></div>
+            <div><label className={labelCls} htmlFor="os-tipo">TIPO</label>
+              <select id="os-tipo" className={inputCls} value={osForm.tipo} onChange={(e) => setOsForm({ ...osForm, tipo: e.target.value as CmmsOsType })}>
+                <option value="corretiva">corretiva</option><option value="preventiva">preventiva</option></select></div>
+            <div className="col-span-2"><label className={labelCls} htmlFor="os-titulo">TÍTULO / SERVIÇO</label><input id="os-titulo" className={inputCls} value={osForm.titulo} onChange={(e) => setOsForm({ ...osForm, titulo: e.target.value })} placeholder="Ex.: Troca de bateria" /></div>
+            <div><label className={labelCls} htmlFor="os-parada">HORAS PARADA</label><input id="os-parada" type="number" min={0} step="0.5" className={inputCls} value={osForm.horasParada} onChange={(e) => setOsForm({ ...osForm, horasParada: Number(e.target.value) })} /></div>
+            <div><label className={labelCls} htmlFor="os-reparo">HORAS DE REPARO</label><input id="os-reparo" type="number" min={0} step="0.5" className={inputCls} value={osForm.horasReparo} onChange={(e) => setOsForm({ ...osForm, horasReparo: Number(e.target.value) })} /></div>
           </div>
-        </div>
-        <div className="rounded-xl border border-[#1E293B] bg-[#111827] p-4">
-          <div className="text-[11px] text-slate-400 uppercase tracking-wider">MTTR Médio</div>
-          <div className="text-2xl font-mono font-bold text-[#F1F5F9] mt-1">
-            {kpis.mttr.toFixed(2)} h
-          </div>
-        </div>
-        <div className="rounded-xl border border-[#10B981]/40 bg-[#111827] p-4 col-span-2 lg:col-span-1">
-          <div className="text-[11px] text-slate-400 uppercase tracking-wider">Disponibilidade</div>
-          <div className="text-2xl font-mono font-bold text-[#10B981] mt-1">
-            {kpis.availability.toFixed(2)}%
-          </div>
-        </div>
+          <button onClick={addOrder} className="mt-3 rounded-lg bg-[#10B981] px-4 py-2 text-sm font-bold text-white">Abrir OS</button>
+        </section>
       </div>
 
-      {/* Forms Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* New Asset Form */}
-        <form
-          onSubmit={handleCreateAsset}
-          className="rounded-xl border border-[#1E293B] bg-[#111827] p-4 space-y-3"
-        >
-          <h3 className="text-sm font-bold text-[#F1F5F9] flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[#06B6D4]" />
-            Cadastrar Novo Ativo Médico
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input
-              type="text"
-              placeholder="Tag (ex: EC-UTI-019)"
-              value={tag}
-              onChange={(e) => setTag(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9] focus:outline-none focus:border-[#06B6D4]"
-              required
-            />
-            <input
-              type="text"
-              placeholder="Nome do equipamento"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9] focus:outline-none focus:border-[#06B6D4]"
-              required
-            />
-            <input
-              type="text"
-              placeholder="Setor (ex: UTI Adulto)"
-              value={sector}
-              onChange={(e) => setSector(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9] focus:outline-none focus:border-[#06B6D4]"
-            />
-            <select
-              value={riskClass}
-              onChange={(e) => setRiskClass(e.target.value as CmmsAsset['riskClass'])}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9]"
-            >
-              <option value="Classe I">ANVISA Classe I</option>
-              <option value="Classe II">ANVISA Classe II</option>
-              <option value="Classe III">ANVISA Classe III</option>
-              <option value="Classe IV">ANVISA Classe IV</option>
-            </select>
-            <select
-              value={criticality}
-              onChange={(e) => setCriticality(e.target.value as AssetCriticality)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9]"
-            >
-              <option value="Alta (Suporte à Vida)">Alta (Suporte à Vida)</option>
-              <option value="Média (Diagnóstico)">Média (Diagnóstico)</option>
-              <option value="Baixa (Apoio)">Baixa (Apoio)</option>
-            </select>
-            <input
-              type="number"
-              min="1"
-              placeholder="Horas operação acumuladas"
-              value={hoursTotal}
-              onChange={(e) => setHoursTotal(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9]"
-            />
+      <div className="mt-5 grid gap-4 xl:grid-cols-2">
+        <section className="overflow-hidden rounded-xl border border-[#D3E0EE] bg-white shadow-[0_1px_4px_rgba(11,46,79,0.08)]" aria-label="Tabela de ativos">
+          <header className="flex items-center justify-between px-4 py-3">
+            <h3 className="font-bold text-[#14497A]">🚑 Frota ({assets.length})</h3>
+            <button onClick={exportAssetsCsv} className="rounded-lg border border-[#D3E0EE] bg-[#F7FAFD] px-3 py-1.5 text-xs font-semibold">⬇ CSV ativos</button>
+          </header>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[12.5px]">
+              <thead className="bg-[#F7FAFD] text-slate-400"><tr>{["Tag", "Equipamento", "Setor/Risco", "Status", "MTBF asset", ""].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
+              <tbody>
+                {assets.map((a) => {
+                  const ak = kpisFor([a], orders.filter((o) => o.assetId === a.id));
+                  return (
+                    <tr key={a.id} className="border-t border-[#D3E0EE]">
+                      <td className="px-3 py-2 font-mono font-bold">{a.tag}</td>
+                      <td className="px-3 py-2">{a.nome}<span className="block text-[11px] text-slate-500">{a.horasOperacao} h operadas</span></td>
+                      <td className="px-3 py-2">{a.setor}<span className="block text-[11px] text-amber-700">classe {a.classeRisco}</span></td>
+                      <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${a.status === "operante" ? "bg-emerald-500/15 text-emerald-700" : "bg-amber-500/15 text-amber-700"}`}>{a.status}</span></td>
+                      <td className="px-3 py-2 font-mono">{fmt(ak.mtbf, "h")}<span className="block text-[11px] text-slate-500">MTTR {fmt(ak.mttr, "h")}</span></td>
+                      <td className="px-3 py-2"><button onClick={() => removeAsset(a.id)} className="text-xs text-red-600 hover:text-red-700" aria-label={`Remover ${a.tag}`}>🗑</button></td>
+                    </tr>
+                  );
+                })}
+                {assets.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">Nenhum ativo. Cadastre o primeiro acima.</td></tr>}
+              </tbody>
+            </table>
           </div>
-          <button
-            type="submit"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#06B6D4] hover:bg-cyan-400 text-[#0B1120] text-xs font-bold transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Adicionar à Frota</span>
-          </button>
-        </form>
+        </section>
 
-        {/* New Work Order Form */}
-        <form
-          onSubmit={handleCreateOrder}
-          className="rounded-xl border border-[#1E293B] bg-[#111827] p-4 space-y-3"
-        >
-          <h3 className="text-sm font-bold text-[#F1F5F9] flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-[#F59E0B]" />
-            Abrir Ordem de Serviço (OS)
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <select
-              value={selectedAssetId || assets[0]?.id}
-              onChange={(e) => setSelectedAssetId(e.target.value)}
-              className="sm:col-span-3 px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9]"
-            >
-              {assets.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.tag} — {a.name} ({a.sector})
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={orderType}
-              onChange={(e) => setOrderType(e.target.value as WorkOrderType)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9]"
-            >
-              <option value="Corretiva">Corretiva</option>
-              <option value="Preventiva">Preventiva</option>
-              <option value="Calibração">Calibração</option>
-            </select>
-
-            <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as CmmsWorkOrder['priority'])}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9]"
-            >
-              <option value="Crítica">Prioridade Crítica</option>
-              <option value="Alta">Prioridade Alta</option>
-              <option value="Normal">Prioridade Normal</option>
-            </select>
-
-            <input
-              type="text"
-              placeholder="Descrição do defeito / serviço"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-[#F1F5F9] focus:outline-none focus:border-[#06B6D4]"
-              required
-            />
+        <section className="overflow-hidden rounded-xl border border-[#D3E0EE] bg-white shadow-[0_1px_4px_rgba(11,46,79,0.08)]" aria-label="Tabela de ordens de serviço">
+          <header className="flex items-center justify-between px-4 py-3">
+            <h3 className="font-bold text-[#14497A]">🧾 Ordens de serviço ({orders.length})</h3>
+            <button onClick={exportOrdersCsv} className="rounded-lg border border-[#D3E0EE] bg-[#F7FAFD] px-3 py-1.5 text-xs font-semibold">⬇ CSV OS + KPIs</button>
+          </header>
+          <div className="max-h-[420px] overflow-auto">
+            <table className="w-full text-left text-[12.5px]">
+              <thead className="sticky top-0 bg-[#F7FAFD] text-slate-400"><tr>{["Equip.", "Tipo", "Serviço", "Status", "Parada/Reparo", ""].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
+              <tbody>
+                {orders.map((o) => {
+                  const a = assets.find((x) => x.id === o.assetId);
+                  return (
+                    <tr key={o.id} className="border-t border-[#D3E0EE]">
+                      <td className="px-3 py-2 font-mono font-bold">{a?.tag ?? "?"}</td>
+                      <td className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${o.tipo === "corretiva" ? "bg-red-500/15 text-red-600" : "bg-cyan-500/15 text-[#3776AB]"}`}>{o.tipo}</span></td>
+                      <td className="px-3 py-2">{o.titulo}</td>
+                      <td className="px-3 py-2"><span className={o.status === "aberta" ? "text-amber-700" : "text-emerald-700"}>{o.status}</span></td>
+                      <td className="px-3 py-2 font-mono">{o.horasParada}h / {o.horasReparo}h</td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {o.status === "aberta" && <button onClick={() => closeOrder(o.id)} className="mr-2 text-xs font-bold text-emerald-700">Fechar ✓</button>}
+                        <button onClick={() => removeOrder(o.id)} className="text-xs text-red-600" aria-label="Excluir OS">🗑</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {orders.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">Nenhuma OS registrada.</td></tr>}
+              </tbody>
+            </table>
           </div>
-          <button
-            type="submit"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#F59E0B] hover:bg-amber-400 text-[#0B1120] text-xs font-bold transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Registrar OS</span>
-          </button>
-        </form>
-      </div>
-
-      {/* Sector KPI Breakdown */}
-      <div className="rounded-xl border border-[#1E293B] bg-[#111827] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#1E293B] bg-[#0B1120]/60">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#06B6D4]">
-            KPIs de Confiabilidade por Setor
-          </h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
-              <tr>
-                <th className="px-4 py-2.5">Setor</th>
-                <th className="px-4 py-2.5">Ativos</th>
-                <th className="px-4 py-2.5">Falhas Corretivas</th>
-                <th className="px-4 py-2.5">MTBF</th>
-                <th className="px-4 py-2.5">MTTR</th>
-                <th className="px-4 py-2.5">Disponibilidade</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1E293B]">
-              {kpis.sectorRows.map((row) => (
-                <tr key={row.sector} className="hover:bg-[#0B1120]/40">
-                  <td className="px-4 py-2.5 font-semibold text-[#F1F5F9]">{row.sector}</td>
-                  <td className="px-4 py-2.5 font-mono">{row.assets}</td>
-                  <td className="px-4 py-2.5 font-mono">{row.failures}</td>
-                  <td className="px-4 py-2.5 font-mono text-[#06B6D4]">{row.mtbf.toFixed(1)} h</td>
-                  <td className="px-4 py-2.5 font-mono">{row.mttr.toFixed(2)} h</td>
-                  <td className="px-4 py-2.5 font-mono font-bold text-[#10B981]">
-                    {row.availability.toFixed(2)}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Work Orders Table */}
-      <div className="rounded-xl border border-[#1E293B] bg-[#111827] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#1E293B] bg-[#0B1120]/60">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#06B6D4]">
-            Ordens de Serviço ({orders.length})
-          </h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
-              <tr>
-                <th className="px-4 py-2.5">Código</th>
-                <th className="px-4 py-2.5">Equipamento</th>
-                <th className="px-4 py-2.5">Tipo / Prioridade</th>
-                <th className="px-4 py-2.5">Descrição</th>
-                <th className="px-4 py-2.5">Reparo (h)</th>
-                <th className="px-4 py-2.5">Status / Ação</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1E293B]">
-              {orders.map((order) => {
-                const asset = assets.find((a) => a.id === order.assetId);
-                const isClosed = order.status === 'Concluída';
-                const isClosingThis = closingId === order.id;
-
-                return (
-                  <tr key={order.id} className="hover:bg-[#0B1120]/40 align-top">
-                    <td className="px-4 py-3 font-mono font-semibold text-[#06B6D4] whitespace-nowrap">
-                      {order.code}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-[#F1F5F9]">{asset?.tag || '—'}</div>
-                      <div className="text-[11px] text-slate-400">{asset?.name || 'Ativo'}</div>
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 mr-1">
-                        {order.type}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded ${
-                          order.priority === 'Crítica'
-                            ? 'bg-[#F59E0B]/20 text-[#F59E0B]'
-                            : 'bg-slate-800 text-slate-300'
-                        }`}
-                      >
-                        {order.priority}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-300 max-w-md">{order.description}</td>
-                    <td className="px-4 py-3 font-mono">{order.repairHours.toFixed(1)} h</td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {isClosed ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#10B981]/15 text-[#10B981] font-semibold">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Concluída
-                        </span>
-                      ) : isClosingThis ? (
-                        <div className="flex flex-col gap-1.5 bg-[#0B1120] p-2 rounded border border-[#1E293B]">
-                          <div className="flex items-center gap-1.5">
-                            <label className="text-[10px] text-slate-400">Parada(h):</label>
-                            <input
-                              type="number"
-                              step="0.5"
-                              value={closeDowntime}
-                              onChange={(e) => setCloseDowntime(e.target.value)}
-                              className="w-14 px-1.5 py-0.5 rounded bg-[#111827] border border-[#1E293B] text-xs"
-                            />
-                            <label className="text-[10px] text-slate-400">Reparo(h):</label>
-                            <input
-                              type="number"
-                              step="0.5"
-                              value={closeRepair}
-                              onChange={(e) => setCloseRepair(e.target.value)}
-                              className="w-14 px-1.5 py-0.5 rounded bg-[#111827] border border-[#1E293B] text-xs"
-                            />
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={() => handleConfirmClose(order)}
-                              className="px-2 py-1 rounded bg-[#10B981] text-[#0B1120] font-bold text-[11px]"
-                            >
-                              Confirmar
-                            </button>
-                            <button
-                              onClick={() => setClosingId(null)}
-                              className="px-2 py-1 rounded bg-slate-800 text-slate-300 text-[11px]"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setClosingId(order.id)}
-                          className="px-2.5 py-1 rounded bg-[#06B6D4]/15 border border-[#06B6D4]/40 text-[#06B6D4] hover:bg-[#06B6D4]/25 font-semibold"
-                        >
-                          Concluir OS
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+          {bySector.length > 0 && (
+            <p className="border-t border-[#D3E0EE] px-4 py-2.5 text-[12px] text-slate-400">
+              OS abertas por setor: {bySector.map(([s, n]) => `${s}: ${n}`).join(" · ")}
+            </p>
+          )}
+        </section>
       </div>
     </div>
   );
-};
+}
