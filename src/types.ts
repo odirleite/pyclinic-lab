@@ -1,5 +1,15 @@
 export type ExerciseType = "A" | "B" | "C" | "D";
 
+/** Didactic guide shown for every exercise/example: what it does, why it matters, how to use it. */
+export interface CodeGuide {
+  /** 🔍 O que faz — comportamento do código / resultado esperado. */
+  what: string;
+  /** 🎯 Para que serve — uso prático na engenharia clínica/CMMS. */
+  why: string;
+  /** 🛠️ Como usar — passo a passo no editor até validar. */
+  how: string;
+}
+
 export interface Exercise {
   id: string;
   moduleId: string;
@@ -17,6 +27,8 @@ export interface Exercise {
   /** Type A: clickable predicted-output options. */
   options?: string[];
   explanation: string;
+  /** 🔍🎯🛠️ Guia do exercício (o que faz / para que serve / como usar). */
+  guide?: CodeGuide;
 }
 
 export interface ModuleInfo {
@@ -28,6 +40,8 @@ export interface ModuleInfo {
   analogy: string;
   concepts: string[];
   exampleCode: string;
+  /** 🔍🎯🛠️ Guia do exemplo de código deste módulo. */
+  exampleGuide: CodeGuide;
   commonErrors: string[];
   /** Accent used in the trilha (hex). */
   accent: string;

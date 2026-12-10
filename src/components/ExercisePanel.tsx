@@ -25,7 +25,7 @@ export default function ExercisePanel({ exercise: e, completed, attempts, hintsR
         </span>
         <span className="rounded-full bg-[#FFD43B] px-2.5 py-0.5 text-[11px] font-black text-[#0B2E4F]">⭐ +{e.xp} XP</span>
         {completed ? (
-          <span className="text-[11px] font-semibold text-emerald-400">✅ Concluído pelo Pyodide (assert)</span>
+          <span className="text-[11px] font-semibold text-emerald-700">✅ Concluído pelo Pyodide (assert)</span>
         ) : (
           <span className="text-[11px] text-slate-500">{attempts} tentativa(s) de validação</span>
         )}
@@ -33,6 +33,21 @@ export default function ExercisePanel({ exercise: e, completed, attempts, hintsR
       <h2 className="mt-2 text-lg font-black text-[#14497A]">🐍 {e.title}</h2>
       <p className="mt-1 text-[12px] text-slate-500">{meta.desc}</p>
       <div className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{e.prompt}</div>
+
+      {e.guide && (
+        <div className="mt-4 space-y-1.5" aria-label="Guia do exercício: o que faz, para que serve, como usar">
+          <h3 className="text-xs font-black tracking-wider text-[#14497A]">📖 GUIA DESTE EXERCÍCIO — o que faz · para que serve · como usar</h3>
+          <p className="rounded-lg border-l-4 border-[#3776AB] bg-[#EEF4FA] px-3 py-2 text-[13px] leading-5 text-slate-700">
+            <b className="text-[#14497A]">🔍 O que faz:</b> {e.guide.what}
+          </p>
+          <p className="rounded-lg border-l-4 border-[#FFD43B] bg-[#FFF8E1] px-3 py-2 text-[13px] leading-5 text-slate-700">
+            <b className="text-amber-800">🎯 Para que serve:</b> {e.guide.why}
+          </p>
+          <p className="rounded-lg border-l-4 border-emerald-500 bg-emerald-50 px-3 py-2 text-[13px] leading-5 text-slate-700">
+            <b className="text-emerald-800">🛠️ Como usar:</b> {e.guide.how}
+          </p>
+        </div>
+      )}
 
       {e.type === "A" && e.options && (
         <div className="mt-4">

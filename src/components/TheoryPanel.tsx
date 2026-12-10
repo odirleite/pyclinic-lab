@@ -24,6 +24,12 @@ export default function TheoryPanel({ module }: { module: ModuleInfo }) {
       <h3 className="mt-4 text-xs font-black tracking-wider text-[#14497A]">🐍 EXEMPLO DE BANCADA (leia, depois rode no editor)</h3>
       <pre className="mt-1.5 overflow-auto rounded-lg border-2 border-[#3776AB]/50 bg-[#0E2A47] p-3 font-mono text-[12px] leading-5 text-[#FFF6D6]">{module.exampleCode}</pre>
 
+      <div className="mt-2 space-y-1.5 text-[12.5px] leading-5 text-slate-600" aria-label="Guia do exemplo">
+        <p className="rounded-lg border-l-4 border-[#3776AB] bg-[#EEF4FA] px-3 py-2"><b className="text-[#14497A]">🔍 O que faz:</b> {module.exampleGuide.what}</p>
+        <p className="rounded-lg border-l-4 border-[#FFD43B] bg-[#FFF8E1] px-3 py-2"><b className="text-amber-800">🎯 Para que serve:</b> {module.exampleGuide.why}</p>
+        <p className="rounded-lg border-l-4 border-emerald-500 bg-emerald-50 px-3 py-2"><b className="text-emerald-800">🛠️ Como usar:</b> {module.exampleGuide.how}</p>
+      </div>
+
       <h3 className="mt-4 text-xs font-black tracking-wider text-red-600">⚠️ ERROS COMUNS DESTE MÓDULO</h3>
       <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[13px] leading-5 text-slate-400">
         {module.commonErrors.map((c) => <li key={c}>{c}</li>)}
